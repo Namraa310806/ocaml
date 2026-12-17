@@ -113,11 +113,18 @@ struct caml_ba_proxy {
   uintnat size;                 /* Size of data in bytes (if mapped file) */
 };
 
+/* Shared between domains; lazily initialized. */
+#ifdef __cplusplus
+typedef std::atomic<struct caml_ba_proxy *> atomic_ba_proxy;
+#else
+typedef _Atomic(struct caml_ba_proxy *) atomic_ba_proxy;
+#endif
+
 struct caml_ba_array {
   void * data;                /* Pointer to raw data */
   intnat num_dims;            /* Number of dimensions */
   intnat flags;  /* Kind of element array + memory layout + allocation status */
-  struct caml_ba_proxy * proxy; /* The proxy for sub-arrays, or NULL */
+  atomic_ba_proxy proxy; /* The proxy for sub-arrays, or NULL */
 CAML_flexible_array_member_start
   intnat dim[/* num_dims */]; /* Size in each dimension */
 CAML_flexible_array_member_end

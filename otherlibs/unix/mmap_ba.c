@@ -30,13 +30,16 @@ extern void caml_ba_unmap_file(void *, uintnat);
 static void caml_ba_mapped_finalize(value v)
 {
   struct caml_ba_array * b = Caml_ba_array_val(v);
+  struct caml_ba_proxy * proxy = atomic_load_acquire(&b->proxy);
   CAMLassert((b->flags & CAML_BA_MANAGED_MASK) == CAML_BA_MAPPED_FILE);
-  if (b->proxy == NULL) {
-    caml_ba_unmap_file(b->data, caml_ba_byte_size(b));
+  if (proxy == NULL) {
+    /* Subarrays do not own their data. */
+    if ((b->flags & CAML_BA_SUBARRAY) == 0)
+      caml_ba_unmap_file(b->data, caml_ba_byte_size(b));
   } else {
-    if (caml_atomic_counter_decr(&b->proxy->refcount) == 0) {
-      caml_ba_unmap_file(b->proxy->data, b->proxy->size);
-      free(b->proxy);
+    if (caml_atomic_counter_decr(&proxy->refcount) == 0) {
+      caml_ba_unmap_file(proxy->data, proxy->size);
+      free(proxy);
     }
   }
 }
