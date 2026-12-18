@@ -329,6 +329,11 @@ Working version
   more than one domain has pending events.
   (Nick Barnes, review by Tim McGilchrist and Edwin Török)
 
+- #15502: check the size of the flat float array allocated by
+  `caml_array_of_uniform_array`, and reject sizes above `Max_wosize`
+  with `Invalid_argument "Array.make"`.
+  (Namraa310806)
+
 OCaml 5.6.0
 -----------
 
