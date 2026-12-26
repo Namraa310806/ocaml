@@ -281,17 +281,19 @@ CAMLexport value caml_ba_alloc_dims(int flags, int num_dims, void * data, ...)
 CAMLexport void caml_ba_finalize(value v)
 {
   struct caml_ba_array * b = Caml_ba_array_val(v);
+  struct caml_ba_proxy * proxy = atomic_load_acquire(&b->proxy);
 
   switch ((enum caml_ba_managed)(b->flags & CAML_BA_MANAGED_MASK)) {
   case CAML_BA_EXTERNAL:
     break;
   case CAML_BA_MANAGED:
-    if (b->proxy == NULL) {
-      free(b->data);
+    if (proxy == NULL) {
+      /* Subarrays do not own their data. */
+      if ((b->flags & CAML_BA_SUBARRAY) == 0) free(b->data);
     } else {
-      if (caml_atomic_counter_decr(&b->proxy->refcount) == 0) {
-        free(b->proxy->data);
-        free(b->proxy);
+      if (caml_atomic_counter_decr(&proxy->refcount) == 0) {
+        free(proxy->data);
+        free(proxy);
       }
     }
     break;
@@ -1070,15 +1072,17 @@ static void caml_ba_update_proxy(struct caml_ba_array * b1,
                                  struct caml_ba_array * b2)
 {
   struct caml_ba_proxy * proxy;
+  struct caml_ba_proxy * existing;
   /* Nothing to do for un-managed arrays */
   if ((b1->flags & CAML_BA_MANAGED_MASK) == CAML_BA_EXTERNAL) return;
-  if (b1->proxy != NULL) {
+  existing = atomic_load_acquire(&b1->proxy);
+  if (existing != NULL) {
     /* If b1 is already a proxy for a larger array, increment refcount of
        proxy */
-    b2->proxy = b1->proxy;
-    (void)caml_atomic_counter_incr(&b1->proxy->refcount);
+    b2->proxy = existing;
+    (void)caml_atomic_counter_incr(&existing->refcount);
   } else {
-    /* Otherwise, create proxy and attach it to both b1 and b2 */
+    /* Concurrent subarray creation may race to install the proxy. */
     proxy = malloc(sizeof(struct caml_ba_proxy));
     if (proxy == NULL) caml_raise_out_of_memory();
     caml_atomic_counter_init(&proxy->refcount, 2);
@@ -1086,8 +1090,14 @@ static void caml_ba_update_proxy(struct caml_ba_array * b1,
     proxy->data = b1->data;
     proxy->size =
       b1->flags & CAML_BA_MAPPED_FILE ? caml_ba_byte_size(b1) : 0;
-    b1->proxy = proxy;
-    b2->proxy = proxy;
+    if (atomic_compare_exchange_strong(&b1->proxy, &existing, proxy)) {
+      b2->proxy = proxy;
+    } else {
+      /* Another domain installed the proxy first. */
+      free(proxy);
+      b2->proxy = existing;
+      (void)caml_atomic_counter_incr(&existing->refcount);
+    }
   }
 }
 
